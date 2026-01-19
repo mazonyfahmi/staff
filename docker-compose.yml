@@ -1,0 +1,20 @@
+services:
+  sawa:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: sawa
+    container_name: sawa
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - APP_NAME=sawa
+      - PG_USER=sawa
+      - PG_PASSWORD=password
+      - PG_DATABASE=sawa
+    volumes:
+      - sawa_data:/data
+
+volumes:
+  sawa_data:

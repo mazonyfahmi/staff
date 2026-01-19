@@ -1,0 +1,713 @@
+// Sawa Platform Database Schema
+// Version: 1.5.0
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// ENUMS
+// ============================================================
+
+enum UserStatus {
+  active
+  pending
+}
+
+enum OrderStatus {
+  DRAFT              // User is building the order
+  SUBMITTED          // Order submitted, awaiting payment
+  PAYMENT_REQUIRED   // Payment window open (48h)
+  PAYMENT_UNDER_REVIEW // Payment receipt uploaded
+  PAYMENT_REJECTED   // Payment rejected
+  PAYMENT_CONFIRMED  // Payment confirmed
+  IN_PROGRESS        // Order being processed
+  COMPLETED          // Order completed
+  CANCELLED          // Order cancelled
+}
+
+enum PaymentStatus {
+  PENDING   // Awaiting admin review
+  APPROVED  // Payment confirmed
+  REJECTED  // Payment rejected
+}
+
+enum TemplateStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum StepStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  SKIPPED
+}
+
+enum DocumentStatus {
+  REQUIRED      // Document needed but not uploaded
+  UPLOADED      // Uploaded, awaiting review
+  APPROVED      // Approved by admin
+  REJECTED      // Rejected, needs re-upload
+}
+
+enum NotificationType {
+  ORDER_STATUS      // Order status changed
+  PAYMENT_STATUS    // Payment approved/rejected
+  DOCUMENT_STATUS   // Document approved/rejected
+  SYSTEM            // System announcements
+}
+
+enum ServiceType {
+  UMRAH_VISA    // عمرة تأشيرة
+  UMRAH_PACKAGE // عمرة باقة
+  TOURIST_VISA  // زيارة
+}
+
+// ============================================================
+// AUTH & USERS
+// ============================================================
+
+model User {
+  id        String       @id @default(uuid())
+  email     String       @unique
+  password  String
+  isAdmin   Boolean      @default(false)
+  status    UserStatus   @default(active)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  // Relations
+  profile        UserProfile?
+  orders         Order[]
+  notifications  Notification[]
+  supportTickets SupportTicket[]
+}
+
+model UserProfile {
+  id            String    @id @default(uuid())
+  userId        String    @unique
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Contact Info
+  phone         String?
+  phoneVerified Boolean   @default(false)
+
+  // Personal Info
+  fullName      String?
+  fullNameAr    String?
+  nationality   String?
+  dateOfBirth   DateTime?
+
+  // Passport Info
+  passportNo     String?
+  passportExpiry DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Settings {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  value     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ============================================================
+// CATALOG: BANNERS & SERVICES
+// ============================================================
+
+model Banner {
+  id        String   @id @default(uuid())
+  title     String
+  titleAr   String?
+  imageUrl  String
+  linkUrl   String?
+  isActive  Boolean  @default(true)
+  order     Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive, order])
+}
+
+model Service {
+  id            String      @id @default(uuid())
+  name          String
+  nameAr        String?
+  description   String?
+  descriptionAr String?
+  requirements  String?
+  requirementsAr String?
+  iconUrl       String?
+  price         Decimal     @db.Decimal(10, 2)
+  serviceType   ServiceType @default(UMRAH_VISA)
+  isActive      Boolean     @default(true)
+  order         Int         @default(0)
+
+  // Bank Account Info
+  bankName          String?
+  bankAccountName   String?
+  bankAccountNumber String?
+  bankBranch        String?
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  orderItems           OrderItem[]
+  templates            TrackingFlowTemplate[]
+  documentRequirements ServiceDocumentRequirement[]
+
+  images               ServiceImage[]
+  form                 ServiceForm?
+
+  @@index([isActive, order])
+}
+
+model ServiceImage {
+  id        String   @id @default(uuid())
+  serviceId String
+  service   Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  url       String
+  alt       String?
+  caption   String?
+  order     Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([serviceId])
+}
+
+// ============================================================
+// DYNAMIC FORM BUILDER (Versioned)
+// ============================================================
+
+model ServiceForm {
+  id        String   @id @default(uuid())
+  serviceId String   @unique
+  service   Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  publishedVersionId String?               @unique
+  publishedVersion   ServiceFormVersion?   @relation("PublishedVersion", fields: [publishedVersionId], references: [id])
+
+  versions  ServiceFormVersion[] @relation("FormVersions")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ServiceFormVersion {
+  id        String   @id @default(uuid())
+  formId    String
+  form      ServiceForm @relation("FormVersions", fields: [formId], references: [id], onDelete: Cascade)
+
+  version   Int
+  status    FormVersionStatus @default(DRAFT)
+  notes     String?
+
+  steps     ServiceFormStep[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Reverse relation for published pointer
+  publishedFor ServiceForm? @relation("PublishedVersion")
+
+  // Order items using this version
+  orderItems OrderItem[]
+
+  @@unique([formId, version])
+  @@index([formId, status])
+}
+
+enum FormVersionStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+model ServiceFormStep {
+  id          String             @id @default(uuid())
+  versionId   String
+  version     ServiceFormVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  title       String
+  titleAr     String?
+  description String?
+  order       Int                @default(0)
+
+  visibility  Json?              // { "if": [{"field":"visa_type","op":"eq","value":"umrah"}] }
+  isPaymentStep Boolean          @default(false)
+
+  fields      ServiceFormField[]
+
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@index([versionId])
+  @@index([versionId, order])
+}
+
+model ServiceFormField {
+  id          String      @id @default(uuid())
+  stepId      String
+  step        ServiceFormStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
+
+  type        FieldType
+  key         String      // snake_case key for JSON storage
+  label       String
+  labelAr     String?
+  placeholder String?
+  required    Boolean     @default(true)
+  order       Int         @default(0)
+
+  helpText    String?
+  helpTextAr  String?
+  defaultValue Json?
+
+  validation  Json?       // { "min": 3, "max": 50, "regex": "^[A-Z0-9]+$" }
+  logic       Json?       // { "visibleIf":[...], "requiredIf":[...] }
+
+  options     ServiceFormFieldOption[]
+
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@index([stepId])
+  @@unique([stepId, key])
+}
+
+model ServiceFormFieldOption {
+  id        String @id @default(uuid())
+  fieldId   String
+  field     ServiceFormField @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+
+  label     String
+  labelAr   String?
+  value     String
+  order     Int    @default(0)
+
+  @@index([fieldId])
+  @@unique([fieldId, value])
+}
+
+enum FieldType {
+  TEXT
+  TEXTAREA
+  NUMBER
+  DATE
+  SELECT
+  CHECKBOX
+  RADIO
+  FILE_UPLOAD
+  PASSPORT_SCAN
+  DATE_RANGE
+}
+
+// ============================================================
+// ORDERS
+// ============================================================
+
+model Order {
+  id          String      @id @default(uuid())
+  orderNumber String      @unique @default(cuid())
+
+  userId      String
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  status      OrderStatus @default(DRAFT)
+
+  // Calculated totals
+  subtotal    Decimal     @db.Decimal(10, 2) @default(0)
+  total       Decimal     @db.Decimal(10, 2) @default(0)
+
+  // Notes
+  notes       String?
+  adminNotes  String?
+
+  // Payment deadline (48 hours from submission)
+  paymentDeadline DateTime?
+
+  // Tracking template (snapshot)
+  templateId      String?
+  templateVersion Int?
+
+  // Timestamps
+  submittedAt DateTime?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  // Relations
+  items        OrderItem[]
+  receipts     PaymentReceipt[]
+  stepStatuses OrderStepStatus[]
+  documents    OrderDocument[]
+
+  @@index([userId, status])
+  @@index([status, createdAt])
+  @@index([status, paymentDeadline])
+}
+
+model OrderItem {
+  id        String   @id @default(uuid())
+
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  serviceId String
+  service   Service  @relation(fields: [serviceId], references: [id])
+
+  quantity  Int      @default(1)
+  unitPrice Decimal  @db.Decimal(10, 2)
+  total     Decimal  @db.Decimal(10, 2)
+
+  // Service snapshot at order time
+  serviceName   String
+  serviceNameAr String?
+  
+  // Form Version tracking
+  formVersionId String?
+  formVersion   ServiceFormVersion? @relation(fields: [formVersionId], references: [id])
+  formSnapshot  Json?
+  
+  // Submission data (separate model for better structure)
+  submission    OrderItemSubmission?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([orderId])
+  @@index([formVersionId])
+}
+
+model OrderItemSubmission {
+  id          String    @id @default(uuid())
+  orderItemId String    @unique
+  orderItem   OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+
+  data        Json      // Final submission values
+  meta        Json?     // { "client":"mobile", "locale":"ar", "submittedAt":"..." }
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+// ============================================================
+// PAYMENTS
+// ============================================================
+
+model PaymentReceipt {
+  id          String        @id @default(uuid())
+
+  orderId     String
+  order       Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  // Receipt details
+  imageUrl    String
+  bankName    String?
+  amount      Decimal       @db.Decimal(10, 2)
+
+  // Review
+  status          PaymentStatus @default(PENDING)
+  reviewedBy      String?
+  reviewedAt      DateTime?
+  rejectionReason String?
+
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([orderId, status])
+  @@index([status, createdAt])
+}
+
+// ============================================================
+// TRACKING FLOW BUILDER
+// ============================================================
+
+model TrackingFlowTemplate {
+  id          String         @id @default(uuid())
+  name        String
+  nameAr      String?
+  description String?
+  version     Int            @default(1)
+  status      TemplateStatus @default(DRAFT)
+
+  // Optional: link to specific service
+  serviceId   String?
+  service     Service?       @relation(fields: [serviceId], references: [id])
+
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  publishedAt DateTime?
+
+  // Relations
+  steps       TrackingStep[]
+
+  @@unique([name, version])
+  @@index([status])
+  @@index([serviceId])
+}
+
+model TrackingStep {
+  id          String   @id @default(uuid())
+  templateId  String
+  template    TrackingFlowTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  name        String
+  nameAr      String?
+  description String?
+  descriptionAr String?
+
+  order       Int      @default(0)
+
+  // Estimated duration in hours (for timeline display)
+  estimatedHours Int?
+
+  // Whether this step is mandatory
+  isMandatory Boolean  @default(true)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([templateId, order])
+}
+
+// Per-order step tracking
+model OrderStepStatus {
+  id          String     @id @default(uuid())
+
+  orderId     String
+  order       Order      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  // Snapshot from template step
+  stepName    String
+  stepNameAr  String?
+  stepOrder   Int
+
+  status      StepStatus @default(PENDING)
+  notes       String?
+
+  startedAt   DateTime?
+  completedAt DateTime?
+
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@unique([orderId, stepOrder])
+  @@index([orderId, status])
+}
+
+// ============================================================
+// DOCUMENTS
+// ============================================================
+
+model DocumentType {
+  id            String   @id @default(uuid())
+  name          String   @unique
+  nameAr        String?
+  description   String?
+  descriptionAr String?
+
+  // Validation rules
+  allowedMimeTypes String[] @default(["image/jpeg", "image/png", "application/pdf"])
+  maxSizeBytes     Int      @default(5242880) // 5MB
+
+  isActive    Boolean  @default(true)
+  order       Int      @default(0)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  orderDocuments      OrderDocument[]
+  serviceRequirements ServiceDocumentRequirement[]
+
+  @@index([isActive, order])
+}
+
+// Many-to-many: which document types each service requires
+model ServiceDocumentRequirement {
+  id          String   @id @default(uuid())
+
+  serviceId   String
+  service     Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  documentTypeId String
+  documentType   DocumentType @relation(fields: [documentTypeId], references: [id], onDelete: Cascade)
+
+  isMandatory Boolean  @default(true)
+
+  createdAt   DateTime @default(now())
+
+  @@unique([serviceId, documentTypeId])
+  @@index([serviceId])
+}
+
+model OrderDocument {
+  id          String         @id @default(uuid())
+
+  orderId     String
+  order       Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  documentTypeId String
+  documentType   DocumentType @relation(fields: [documentTypeId], references: [id])
+
+  // File info
+  fileUrl     String?
+  fileName    String?
+  mimeType    String?
+  fileSize    Int?
+
+  status      DocumentStatus @default(REQUIRED)
+
+  // Review
+  reviewedBy      String?
+  reviewedAt      DateTime?
+  rejectionReason String?
+
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@unique([orderId, documentTypeId])
+  @@index([orderId, status])
+  @@index([status, createdAt])
+}
+
+// ============================================================
+// NOTIFICATIONS
+// ============================================================
+
+model Notification {
+  id        String           @id @default(uuid())
+
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  type      NotificationType
+  title     String
+  titleAr   String?
+  body      String?
+  bodyAr    String?
+
+  // Reference to related entity
+  entityType String?   // "order", "document", etc.
+  entityId   String?
+
+  isRead    Boolean          @default(false)
+  readAt    DateTime?
+
+  createdAt DateTime         @default(now())
+
+  @@index([userId, isRead])
+  @@index([userId, createdAt])
+}
+
+// ============================================================
+// AUDIT LOGS
+// ============================================================
+
+model AuditLog {
+  id          String   @id @default(uuid())
+
+  // Who performed the action
+  userId      String?
+  userEmail   String?
+
+  // What action was performed
+  action      String   // e.g., "order.status_changed", "payment.approved"
+
+  // On what entity
+  entityType  String   // e.g., "order", "payment", "document"
+  entityId    String
+
+  // Additional context
+  metadata    Json?    // { oldStatus: "DRAFT", newStatus: "SUBMITTED" }
+
+  // Request info
+  ipAddress   String?
+  userAgent   String?
+
+  createdAt   DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
+}
+
+// ============================================================
+// SUPPORT & CHAT
+// ============================================================
+
+enum TicketStatus {
+  OPEN
+  CLOSED
+  RESOLVED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+model SupportTicket {
+  id            String         @id @default(uuid())
+  userId        String
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  subject       String
+  status        TicketStatus   @default(OPEN)
+  priority      TicketPriority @default(MEDIUM)
+  category      String?        // e.g., "Technical", "Billing", "General"
+  
+  // Admin assignment
+  assignedTo    String?        // Admin user ID
+  adminNotes    String?        @db.Text
+  
+  // Last message info for list view
+  lastMessage   String?
+  lastMessageAt DateTime?
+  unreadCount   Int            @default(0)
+  
+  // Admin initiated flag
+  initiatedByAdmin Boolean     @default(false)
+  
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  closedAt      DateTime?
+  
+  messages      TicketMessage[]
+  
+  @@index([userId, status])
+  @@index([status, lastMessageAt])
+}
+
+enum SenderType {
+  USER
+  ADMIN
+}
+
+model TicketMessage {
+  id          String        @id @default(uuid())
+  ticketId    String
+  ticket      SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  
+  senderId    String
+  senderType  SenderType
+  content     String        @db.Text
+  
+  readAt      DateTime?
+  createdAt   DateTime      @default(now())
+  
+  @@index([ticketId, createdAt])
+}

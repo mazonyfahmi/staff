@@ -1,0 +1,46 @@
+{
+    "name": "sawa-platform",
+    "version": "1.0.0",
+    "private": true,
+    "description": "Sawa Platform - Umrah, Tourism & Visa Services",
+    "scripts": {
+        "install:all": "pnpm -C server install && pnpm -C web install && pnpm -C web-app install",
+        "db:generate": "pnpm -C server exec prisma generate",
+        "db:push": "pnpm -C server exec prisma db push",
+        "db:migrate": "pnpm -C server exec prisma migrate dev",
+        "db:migrate:deploy": "pnpm -C server exec prisma migrate deploy",
+        "db:studio": "pnpm -C server exec prisma studio",
+        "db:seed": "pnpm -C server run db:seed",
+        "db:reset": "pnpm -C server exec prisma migrate reset",
+        "dev:server": "pnpm -C server run start:dev",
+        "dev:web": "pnpm -C web run dev",
+        "dev:webapp": "pnpm -C web-app run dev",
+        "dev": "concurrently \"pnpm dev:server\" \"pnpm dev:web\" \"pnpm dev:webapp\"",
+        "build:server": "pnpm -C server run build",
+        "build:web": "pnpm -C web run build",
+        "build:webapp": "pnpm -C web-app run build",
+        "build": "pnpm build:server && pnpm build:web && pnpm build:webapp",
+        "start:server": "pnpm -C server run start:prod",
+        "start:web": "pnpm -C web run start",
+        "start": "concurrently \"pnpm start:server\" \"pnpm start:web\"",
+        "clean:server": "pnpm -C server exec rimraf node_modules dist",
+        "clean:web": "pnpm -C web exec rimraf node_modules .next",
+        "clean:webapp": "pnpm -C web-app exec rimraf node_modules dist build",
+        "clean": "pnpm clean:server && pnpm clean:web && pnpm clean:webapp",
+        "setup": "pnpm install:all && pnpm db:generate && pnpm db:push",
+        "postinstall": "pnpm install:all",
+        "deploy:build": "pnpm build",
+        "deploy:migrate": "pnpm db:migrate:deploy",
+        "health-check": "node scripts/health-check.js"
+    },
+    "devDependencies": {
+        "concurrently": "^8.2.2"
+    },
+    "engines": {
+        "node": ">=18.0.0",
+        "pnpm": ">=8.0.0"
+    },
+    "dependencies": {
+        "@radix-ui/react-accordion": "^1.2.12"
+    }
+}

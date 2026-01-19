@@ -1,0 +1,23 @@
+{
+    "app_name": "Rehla",
+    "welcome": "Welcome to Rehla",
+    "login": "Login",
+    "register": "Register",
+    "logout": "Logout",
+    "home": "Home",
+    "tourist_visas": "Tourist Visas",
+    "umrah_services": "Umrah Services",
+    "my_orders": "My Orders",
+    "profile": "Profile",
+    "book_now": "Book Now",
+    "price": "Price",
+    "sar": "SAR",
+    "loading": "Loading...",
+    "error_generic": "Something went wrong",
+    "email": "Email",
+    "password": "Password",
+    "submit": "Submit",
+    "cancel": "Cancel",
+    "save": "Save",
+    "required_field": "This field is required"
+}
